@@ -23,6 +23,7 @@ export interface UtRecord {
   howResolved: string;
   content?: string;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface RecordsRepository {

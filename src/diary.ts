@@ -2,7 +2,7 @@ import { IndexedDbRecordsRepository } from './database';
 import { ACTION_TYPES, localDateString } from './models';
 import type { Project, RecordsRepository, UtRecord } from './models';
 
-type SortMode = 'recent' | 'action';
+type SortMode = 'number-asc' | 'number-desc' | 'count' | 'recent';
 type DialogState = 'record-form' | 'record-detail' | 'record-confirm-update' | 'record-confirm-delete'
   | 'project-manager' | 'project-form' | 'project-confirm-rename' | 'project-confirm-delete'
   | 'unit-manager' | 'unit-form' | 'unit-confirm-rename' | 'unit-confirm-delete' | null;
@@ -33,7 +33,7 @@ export function initDiary(container: HTMLElement, repository: RecordsRepository 
   let activeProjectId: string | null = null;
   let managedProjectId: string | null = null;
   let expanded = new Set<string>();
-  let sortMode: SortMode = 'recent';
+  let sortMode: SortMode = 'number-asc';
   let activeDialog: DialogState = null;
   let selectedRecordId: string | null = null;
   let editingRecordId: string | null = null;
@@ -52,11 +52,34 @@ export function initDiary(container: HTMLElement, repository: RecordsRepository 
   const projectUnitsFor = (projectId: string): string[] => projectUnits.get(projectId) ?? [];
   const recordsForProject = (projectId: string): UtRecord[] => records.filter((record) => record.projectId === projectId);
 
+  const sortModes: Record<SortMode, string> = {
+    'number-asc': 'Numeración creciente',
+    'number-desc': 'Numeración decreciente',
+    count: 'Cantidad de registros',
+    recent: 'Cambios recientes',
+  };
+
+  const getSortedUnits = (): string[] => {
+    const units = [...visibleUnits()];
+    const compareNames = (first: string, second: string): number =>
+      first.localeCompare(second, 'es', { numeric: true, sensitivity: 'base' });
+    const projectRecords = recordsForProject(activeProjectId ?? '');
+    const countFor = (name: string): number => projectRecords.filter((record) => record.utName === name).length;
+    const latestChangeFor = (name: string): number => projectRecords
+      .filter((record) => record.utName === name)
+      .reduce((latest, record) => Math.max(latest, record.updatedAt ?? record.createdAt), 0);
+
+    return units.sort((first, second) => {
+      if (sortMode === 'number-desc') return compareNames(second, first);
+      if (sortMode === 'count') return countFor(second) - countFor(first) || compareNames(first, second);
+      if (sortMode === 'recent') return latestChangeFor(second) - latestChangeFor(first) || compareNames(first, second);
+      return compareNames(first, second);
+    });
+  };
+
   const getSortedRecords = (utName: string): UtRecord[] => records
     .filter((record) => record.projectId === activeProjectId && record.utName === utName)
-    .sort((first, second) => sortMode === 'action'
-      ? first.actionType.localeCompare(second.actionType, 'es') || second.date.localeCompare(first.date)
-      : second.date.localeCompare(first.date) || second.createdAt - first.createdAt);
+    .sort((first, second) => second.date.localeCompare(first.date) || second.createdAt - first.createdAt);
 
   const renderRecordRows = (utName: string): string => {
     const entries = getSortedRecords(utName);
@@ -68,15 +91,8 @@ export function initDiary(container: HTMLElement, repository: RecordsRepository 
     </button>`).join('') : '<p class="record-list__empty">Sin registros todavía</p>';
   };
 
-  const updateSortedLists = (): void => {
-    visibleUnits().forEach((name) => {
-      const recordList = container.querySelector<HTMLElement>(`#records-${unitId(name)}`);
-      if (recordList) recordList.innerHTML = renderRecordRows(name);
-    });
-  };
-
   const render = (): void => {
-    const units = visibleUnits();
+    const units = getSortedUnits();
     const counts = new Map(units.map((name) => [name, recordsForProject(activeProjectId ?? '').filter((record) => record.utName === name).length]));
     const sections = units.map((name, index) => {
       const isExpanded = expanded.has(unitKey(activeProjectId ?? '', name));
@@ -239,8 +255,13 @@ export function initDiary(container: HTMLElement, repository: RecordsRepository 
       ${operationError && !activeDialog ? `<p class="app-error" role="alert">${escapeHtml(operationError)}</p>` : ''}
       <main>
         <div class="list-heading"><span>UNIDADES DE TRABAJO</span><div class="list-heading__actions">
-          <details class="sort-menu"><summary class="sort-menu__trigger"><span>Ordenar</span><strong class="sort-menu__value">${sortMode === 'recent' ? 'Recientes' : 'Tipo de acción'}</strong><span class="sort-menu__caret" aria-hidden="true">⌄</span></summary>
-            <div class="sort-menu__options" aria-label="Ordenar todas las UT"><button class="sort-menu__option" type="button" data-action="sort" data-sort-mode="recent" aria-pressed="${sortMode === 'recent'}">Recientes</button><button class="sort-menu__option" type="button" data-action="sort" data-sort-mode="action" aria-pressed="${sortMode === 'action'}">Tipo de acción</button></div>
+          <details class="sort-menu"><summary class="sort-menu__trigger"><span>Ordenar</span><strong class="sort-menu__value">${sortModes[sortMode]}</strong><span class="sort-menu__caret" aria-hidden="true">⌄</span></summary>
+            <div class="sort-menu__options" aria-label="Ordenar unidades de trabajo">
+              <button class="sort-menu__option" type="button" data-action="sort" data-sort-mode="number-asc" aria-pressed="${sortMode === 'number-asc'}">${sortModes['number-asc']}</button>
+              <button class="sort-menu__option" type="button" data-action="sort" data-sort-mode="number-desc" aria-pressed="${sortMode === 'number-desc'}">${sortModes['number-desc']}</button>
+              <button class="sort-menu__option" type="button" data-action="sort" data-sort-mode="count" aria-pressed="${sortMode === 'count'}">${sortModes.count}</button>
+              <button class="sort-menu__option" type="button" data-action="sort" data-sort-mode="recent" aria-pressed="${sortMode === 'recent'}">${sortModes.recent}</button>
+            </div>
           </details>
         </div></div>
           <div class="ut-list">${sections || '<p class="record-list__empty">Este proyecto todavía no tiene UT.</p>'}</div>
@@ -375,13 +396,13 @@ export function initDiary(container: HTMLElement, repository: RecordsRepository 
       return;
     }
     if (action === 'sort') {
-      sortMode = target.dataset.sortMode as SortMode;
+      const selectedSortMode = target.dataset.sortMode;
+      if (selectedSortMode !== 'number-asc' && selectedSortMode !== 'number-desc'
+        && selectedSortMode !== 'count' && selectedSortMode !== 'recent') return;
+      sortMode = selectedSortMode;
       const sortMenu = container.querySelector<HTMLDetailsElement>('.sort-menu');
       if (sortMenu) sortMenu.open = false;
-      const selectedValue = container.querySelector<HTMLElement>('.sort-menu__value');
-      if (selectedValue) selectedValue.textContent = sortMode === 'recent' ? 'Recientes' : 'Tipo de acción';
-      container.querySelectorAll<HTMLButtonElement>('.sort-menu__option').forEach((option) => option.setAttribute('aria-pressed', String(option.dataset.sortMode === sortMode)));
-      updateSortedLists();
+      render();
       return;
     }
     if (action === 'export') { void exportJson().catch(reportOperationError); return; }
@@ -458,6 +479,7 @@ export function initDiary(container: HTMLElement, repository: RecordsRepository 
         whatHappened: String(formData.get('whatHappened')).trim(),
         howResolved: String(formData.get('howResolved')).trim(),
         createdAt: originalRecord?.createdAt ?? Date.now(),
+        updatedAt: Date.now(),
       };
       if (editingRecordId) { pendingRecord = record; activeDialog = 'record-confirm-update'; render(); }
       else void runOperation(async () => { await repository.saveRecord(record); activeDialog = null; await refresh(); });

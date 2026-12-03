@@ -300,31 +300,48 @@ describe('diario de intervenciones', () => {
     expect(repository.units.has(projectB.id)).toBe(false);
   });
 
-  it('pliega unidades y aplica el orden por tipo de acción a todas las UT', async () => {
+  it('pliega unidades y permite ordenarlas por número, registros y cambios recientes', async () => {
     repository.records = [
-      { id: 'a', projectId: DEFAULT_PROJECT_ID, date: '2026-10-04', utName: 'UT 5001', actionType: 'Mecánico', title: 'A', whatHappened: '', howResolved: '', createdAt: 1 },
-      { id: 'b', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5001', actionType: 'Eléctrico', title: 'B', whatHappened: '', howResolved: '', createdAt: 2 },
-      { id: 'c', projectId: DEFAULT_PROJECT_ID, date: '2026-10-04', utName: 'UT 5101', actionType: 'Mantenimiento', title: 'C', whatHappened: '', howResolved: '', createdAt: 3 },
-      { id: 'd', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5101', actionType: 'Programación', title: 'D', whatHappened: '', howResolved: '', createdAt: 4 },
+      { id: 'a', projectId: DEFAULT_PROJECT_ID, date: '2026-10-03', utName: 'UT 5001', actionType: 'Mecánico', title: 'A', whatHappened: '', howResolved: '', createdAt: 1, updatedAt: 10 },
+      { id: 'b', projectId: DEFAULT_PROJECT_ID, date: '2026-10-04', utName: 'UT 5001', actionType: 'Eléctrico', title: 'B', whatHappened: '', howResolved: '', createdAt: 2, updatedAt: 20 },
+      { id: 'c', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5001', actionType: 'Programación', title: 'C', whatHappened: '', howResolved: '', createdAt: 3, updatedAt: 30 },
+      { id: 'd', projectId: DEFAULT_PROJECT_ID, date: '2026-10-04', utName: 'UT 5101', actionType: 'Mantenimiento', title: 'D', whatHappened: '', howResolved: '', createdAt: 4, updatedAt: 100 },
+      { id: 'e', projectId: DEFAULT_PROJECT_ID, date: '2026-10-04', utName: 'UT 5201', actionType: 'Eléctrico', title: 'E', whatHappened: '', howResolved: '', createdAt: 5, updatedAt: 60 },
+      { id: 'f', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5201', actionType: 'Programación', title: 'F', whatHappened: '', howResolved: '', createdAt: 6, updatedAt: 80 },
     ];
     initDiary(container, repository);
     await waitForUi();
-    expect(container.querySelectorAll('.list-heading [data-action="sort"]')).toHaveLength(2);
+    const listedUnits = (): string[] => Array.from(container.querySelectorAll<HTMLElement>('.ut-toggle__name'))
+      .map((element) => element.textContent ?? '');
+    expect(container.querySelectorAll('.list-heading [data-action="sort"]')).toHaveLength(4);
+    expect(container.querySelectorAll('.sort-menu__option')).toHaveLength(4);
+    expect(listedUnits()).toEqual(['UT 5001', 'UT 5101', 'UT 5201', 'UT 5401', 'UT 5501', 'UT 5901']);
     expect(container.querySelector('.ut-section [data-action="sort"]')).toBeNull();
     expect(container.querySelector('.record-list[data-ut="UT 5001"]')?.hasAttribute('hidden')).toBe(true);
     container.querySelector('[data-action="toggle"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(container.querySelector('.record-list[data-ut="UT 5001"]')?.hasAttribute('hidden')).toBe(false);
     container.querySelector('[data-action="toggle"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(container.querySelector('.record-list[data-ut="UT 5001"]')?.hasAttribute('hidden')).toBe(true);
-    const sortMenu = container.querySelector<HTMLDetailsElement>('.sort-menu')!;
+    let sortMenu = container.querySelector<HTMLDetailsElement>('.sort-menu')!;
     sortMenu.querySelector('summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(sortMenu.open).toBe(true);
-    expect(sortMenu.querySelector('.sort-menu__value')?.textContent).toBe('Recientes');
-    container.querySelector<HTMLButtonElement>('[data-sort-mode="action"]')!
+    expect(sortMenu.querySelector('.sort-menu__value')?.textContent).toBe('Numeración creciente');
+    container.querySelector<HTMLButtonElement>('[data-sort-mode="number-desc"]')!
       .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    sortMenu = container.querySelector<HTMLDetailsElement>('.sort-menu')!;
     expect(sortMenu.open).toBe(false);
-    expect(sortMenu.querySelector('.sort-menu__value')?.textContent).toBe('Tipo de acción');
-    expect(container.querySelector('.record-list[data-ut="UT 5001"] .record-row__title')?.textContent).toBe('B');
-    expect(container.querySelector('.record-list[data-ut="UT 5101"] .record-row__title')?.textContent).toBe('C');
+    expect(listedUnits()).toEqual(['UT 5901', 'UT 5501', 'UT 5401', 'UT 5201', 'UT 5101', 'UT 5001']);
+    container.querySelector<HTMLButtonElement>('[data-sort-mode="count"]')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(listedUnits()).toEqual(['UT 5001', 'UT 5201', 'UT 5101', 'UT 5401', 'UT 5501', 'UT 5901']);
+    container.querySelector<HTMLButtonElement>('[data-sort-mode="recent"]')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    sortMenu = container.querySelector<HTMLDetailsElement>('.sort-menu')!;
+    expect(sortMenu.querySelector('.sort-menu__value')?.textContent).toBe('Cambios recientes');
+    expect(listedUnits()).toEqual(['UT 5101', 'UT 5201', 'UT 5001', 'UT 5401', 'UT 5501', 'UT 5901']);
+    container.querySelector<HTMLButtonElement>('[data-sort-mode="number-asc"]')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(listedUnits()).toEqual(['UT 5001', 'UT 5101', 'UT 5201', 'UT 5401', 'UT 5501', 'UT 5901']);
+    expect(container.querySelector('.record-list[data-ut="UT 5001"] .record-row__title')?.textContent).toBe('C');
   });
 });
