@@ -1,11 +1,41 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { initDiary } from './diary';
-import { UT_NAMES } from './models';
-import type { RecordsRepository, UtRecord } from './models';
+import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME, UT_NAMES } from './models';
+import type { Project, RecordsRepository, UtRecord } from './models';
 
 class MemoryRepository implements RecordsRepository {
   records: UtRecord[] = [];
-  units: string[] = [...UT_NAMES];
+  projects: Project[] = [{ id: DEFAULT_PROJECT_ID, name: DEFAULT_PROJECT_NAME, order: 0, isDefault: true }];
+  units = new Map<string, string[]>([[DEFAULT_PROJECT_ID, [...UT_NAMES]]]);
+
+  async listProjects(): Promise<Project[]> {
+    return structuredClone(this.projects);
+  }
+
+  async createProject(name: string): Promise<void> {
+    const id = crypto.randomUUID();
+    this.projects.push({ id, name, order: this.projects.length, isDefault: false });
+    this.units.set(id, []);
+  }
+
+  async renameProject(id: string, name: string): Promise<void> {
+    this.projects = this.projects.map((project) => project.id === id ? { ...project, name } : project);
+  }
+
+  async deleteProject(id: string): Promise<void> {
+    if (this.projects.find((project) => project.id === id)?.isDefault) throw new Error('No se puede eliminar el proyecto predeterminado.');
+    this.projects = this.projects.filter((project) => project.id !== id).map((project, order) => ({ ...project, order }));
+    this.units.delete(id);
+    this.records = this.records.filter((record) => record.projectId !== id);
+  }
+
+  async reorderProjects(projectIds: string[]): Promise<void> {
+    this.projects = projectIds.map((id, order) => ({ ...this.projects.find((project) => project.id === id)!, order }));
+  }
+
+  async setDefaultProject(id: string): Promise<void> {
+    this.projects = this.projects.map((project) => ({ ...project, isDefault: project.id === id }));
+  }
 
   async listRecords(): Promise<UtRecord[]> {
     return structuredClone(this.records);
@@ -21,25 +51,25 @@ class MemoryRepository implements RecordsRepository {
     this.records = this.records.filter((record) => record.id !== id);
   }
 
-  async listUTs(): Promise<string[]> {
-    return [...this.units];
+  async listUTs(projectId: string): Promise<string[]> {
+    return [...(this.units.get(projectId) ?? [])];
   }
 
-  async createUT(name: string): Promise<void> {
-    this.units.push(name);
+  async createUT(projectId: string, name: string): Promise<void> {
+    this.units.get(projectId)!.push(name);
   }
 
-  async renameUT(currentName: string, newName: string): Promise<void> {
-    this.units = this.units.map((name) => name === currentName ? newName : name);
-    this.records = this.records.map((record) => record.utName === currentName
+  async renameUT(projectId: string, currentName: string, newName: string): Promise<void> {
+    this.units.set(projectId, this.units.get(projectId)!.map((name) => name === currentName ? newName : name));
+    this.records = this.records.map((record) => record.projectId === projectId && record.utName === currentName
       ? { ...record, utName: newName }
       : record);
   }
 
-  async deleteUT(name: string): Promise<number> {
-    const matching = this.records.filter((record) => record.utName === name);
-    this.records = this.records.filter((record) => record.utName !== name);
-    this.units = this.units.filter((unit) => unit !== name);
+  async deleteUT(projectId: string, name: string): Promise<number> {
+    const matching = this.records.filter((record) => record.projectId === projectId && record.utName === name);
+    this.records = this.records.filter((record) => record.projectId !== projectId || record.utName !== name);
+    this.units.set(projectId, this.units.get(projectId)!.filter((unit) => unit !== name));
     return matching.length;
   }
 }
@@ -79,6 +109,7 @@ describe('diario de intervenciones', () => {
     await waitForUi();
 
     expect(repository.records).toHaveLength(1);
+    expect(repository.records[0].projectId).toBe(DEFAULT_PROJECT_ID);
     expect(repository.records[0].utName).toBe('UT 5001');
     expect(repository.records[0].whatHappened).toBe('Se soltó una conexión.');
     expect(repository.records[0].howResolved).toBe('Se fijó y se comprobó el funcionamiento.');
@@ -88,7 +119,7 @@ describe('diario de intervenciones', () => {
 
   it('muestra los dos apartados en detalle y conserva el texto plano antiguo', async () => {
     repository.records.push({
-      id: 'entry-1', date: '2026-10-05', utName: 'UT 5001', actionType: 'Programación',
+      id: 'entry-1', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5001', actionType: 'Programación',
       title: '<img src=x onerror=alert(1)>', content: '<script>alert(1)</script>\nDetalle', createdAt: 1,
     } as UtRecord);
     initDiary(container, repository);
@@ -106,7 +137,7 @@ describe('diario de intervenciones', () => {
 
   it('edita un registro tras una confirmación llamativa', async () => {
     repository.records = [{
-      id: 'editable', date: '2026-10-05', utName: 'UT 5001', actionType: 'Mecánico',
+      id: 'editable', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5001', actionType: 'Mecánico',
       title: 'Título original', whatHappened: 'Ocurrió algo', howResolved: 'Se reparó', createdAt: 1,
     }];
     initDiary(container, repository);
@@ -133,7 +164,7 @@ describe('diario de intervenciones', () => {
 
   it('elimina un registro con una confirmación explícita', async () => {
     repository.records = [{
-      id: 'deletable', date: '2026-10-05', utName: 'UT 5001', actionType: 'Mecánico',
+      id: 'deletable', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5001', actionType: 'Mecánico',
       title: 'Registro a eliminar', whatHappened: 'Incidencia', howResolved: 'Solución', createdAt: 1,
     }];
     initDiary(container, repository);
@@ -152,18 +183,24 @@ describe('diario de intervenciones', () => {
 
   it('crea, renombra y elimina UT conservando los registros al renombrar', async () => {
     repository.records = [{
-      id: 'unit-record', date: '2026-10-05', utName: 'UT 5001', actionType: 'Mecánico',
+      id: 'unit-record', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5001', actionType: 'Mecánico',
       title: 'Asociado a UT', whatHappened: 'Incidencia', howResolved: 'Reparado', createdAt: 1,
     }];
     initDiary(container, repository);
     await waitForUi();
 
-    container.querySelector('[data-action="manage-units"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(container.querySelector('.list-heading [data-action="manage-units"]')).toBeNull();
+    const menuOptions = container.querySelectorAll<HTMLButtonElement>('.footer-menu__option');
+    expect(menuOptions[0].dataset.action).toBe('manage-projects');
+    expect(menuOptions[1].dataset.action).toBe('export');
+    container.querySelector('[data-action="manage-projects"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    container.querySelector(`[data-action="manage-project-units"][data-project="${DEFAULT_PROJECT_ID}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     container.querySelector('[data-action="new-unit"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     container.querySelector<HTMLInputElement>('[name="unitName"]')!.value = 'UT 6001';
     container.querySelector<HTMLFormElement>('.unit-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await waitForUi();
-    expect(repository.units).toContain('UT 6001');
+    expect(repository.units.get(DEFAULT_PROJECT_ID)).toContain('UT 6001');
 
     container.querySelector('[data-action="edit-unit"][data-ut="UT 5001"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     container.querySelector<HTMLInputElement>('[name="unitName"]')!.value = 'UT 5002';
@@ -171,24 +208,104 @@ describe('diario de intervenciones', () => {
     expect(repository.records[0].utName).toBe('UT 5001');
     container.querySelector('[data-action="confirm-save"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await waitForUi();
-    expect(repository.units).toContain('UT 5002');
-    expect(repository.units).not.toContain('UT 5001');
+    expect(repository.units.get(DEFAULT_PROJECT_ID)).toContain('UT 5002');
+    expect(repository.units.get(DEFAULT_PROJECT_ID)).not.toContain('UT 5001');
     expect(repository.records[0].utName).toBe('UT 5002');
 
     container.querySelector('[data-action="delete-unit"][data-ut="UT 5002"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(repository.records).toHaveLength(1);
+    expect(container.querySelector('#confirmation-heading')?.textContent).toBe('¿Eliminar esta UT?');
+    expect(container.querySelector('.confirmation-copy')?.textContent).toBe('También se eliminará el registro asociado.');
     container.querySelector('[data-action="confirm-delete"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await waitForUi();
-    expect(repository.units).not.toContain('UT 5002');
+    expect(repository.units.get(DEFAULT_PROJECT_ID)).not.toContain('UT 5002');
     expect(repository.records).toHaveLength(0);
+  });
+
+  it('mantiene proyectos aislados, navega en ciclo y gestiona orden, proyecto por defecto y borrado', async () => {
+    initDiary(container, repository);
+    await waitForUi();
+
+    container.querySelector('[data-action="manage-projects"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    container.querySelector('[data-action="new-project"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    container.querySelector<HTMLInputElement>('[name="projectName"]')!.value = 'Proyecto B';
+    container.querySelector<HTMLFormElement>('.project-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitForUi();
+
+    const projectB = repository.projects.find((project) => project.name === 'Proyecto B')!;
+    expect(projectB).toBeTruthy();
+    container.querySelector(`[data-action="manage-project-units"][data-project="${projectB.id}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    container.querySelector('[data-action="new-unit"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    container.querySelector<HTMLInputElement>('[name="unitName"]')!.value = 'UT 5001';
+    container.querySelector<HTMLFormElement>('.unit-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitForUi();
+    expect(repository.units.get(projectB.id)).toEqual(['UT 5001']);
+    expect(repository.units.get(DEFAULT_PROJECT_ID)).toContain('UT 5001');
+
+    container.querySelector('[data-action="back-project-manager"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    container.querySelector(`[data-action="move-project-up"][data-project="${projectB.id}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitForUi();
+    expect(repository.projects[0].id).toBe(projectB.id);
+    container.querySelector(`[data-action="set-default-project"][data-project="${projectB.id}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitForUi();
+    expect(repository.projects.find((project) => project.id === projectB.id)?.isDefault).toBe(true);
+
+    document.body.innerHTML = '<div id="app"></div>';
+    container = document.querySelector('#app')!;
+    initDiary(container, repository);
+    await waitForUi();
+    expect(container.querySelector('.project-switcher__identity strong')?.textContent).toBe('Proyecto B');
+    expect(container.querySelectorAll('.ut-section')).toHaveLength(1);
+    container.querySelector('[data-action="previous-project"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(container.querySelector('.project-switcher__identity strong')?.textContent).toBe(DEFAULT_PROJECT_NAME);
+    container.querySelector('[data-action="next-project"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(container.querySelector('.project-switcher__identity strong')?.textContent).toBe('Proyecto B');
+    container.querySelector('[data-action="new-record"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const form = container.querySelector<HTMLFormElement>('.record-form')!;
+    form.querySelector<HTMLSelectElement>('[name="utName"]')!.value = 'UT 5001';
+    form.querySelector<HTMLSelectElement>('[name="actionType"]')!.value = 'Eléctrico';
+    form.querySelector<HTMLInputElement>('[name="title"]')!.value = 'Registro de proyecto B';
+    form.querySelector<HTMLTextAreaElement>('[name="whatHappened"]')!.value = 'Incidencia.';
+    form.querySelector<HTMLTextAreaElement>('[name="howResolved"]')!.value = 'Resuelta.';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitForUi();
+    expect(repository.records[0].projectId).toBe(projectB.id);
+
+    container.querySelector('[data-action="previous-project"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(container.querySelector('.project-switcher__identity strong')?.textContent).toBe(DEFAULT_PROJECT_NAME);
+    expect(container.querySelector('.record-row__title')).toBeNull();
+    container.querySelector('[data-action="manage-projects"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const defaultProject = repository.projects.find((project) => project.id === DEFAULT_PROJECT_ID)!;
+    container.querySelector(`[data-action="set-default-project"][data-project="${DEFAULT_PROJECT_ID}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitForUi();
+    container.querySelector(`[data-action="edit-project"][data-project="${projectB.id}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    container.querySelector<HTMLInputElement>('[name="projectName"]')!.value = 'Proyecto B editado';
+    container.querySelector<HTMLFormElement>('.project-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    container.querySelector('[data-action="confirm-save"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitForUi();
+    expect(repository.projects.find((project) => project.id === projectB.id)?.name).toBe('Proyecto B editado');
+
+    container.querySelector(`[data-action="delete-project"][data-project="${projectB.id}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(container.querySelector('.confirmation-copy')?.textContent).toContain('1 UT y 1 registro');
+    container.querySelector('[data-action="confirm-delete"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitForUi();
+    expect(repository.projects.map((project) => project.id)).toEqual([defaultProject.id]);
+    expect(repository.records).toHaveLength(0);
+    expect(repository.units.has(projectB.id)).toBe(false);
   });
 
   it('pliega unidades y aplica el orden por tipo de acción a todas las UT', async () => {
     repository.records = [
-      { id: 'a', date: '2026-10-04', utName: 'UT 5001', actionType: 'Mecánico', title: 'A', whatHappened: '', howResolved: '', createdAt: 1 },
-      { id: 'b', date: '2026-10-05', utName: 'UT 5001', actionType: 'Eléctrico', title: 'B', whatHappened: '', howResolved: '', createdAt: 2 },
-      { id: 'c', date: '2026-10-04', utName: 'UT 5101', actionType: 'Mantenimiento', title: 'C', whatHappened: '', howResolved: '', createdAt: 3 },
-      { id: 'd', date: '2026-10-05', utName: 'UT 5101', actionType: 'Programación', title: 'D', whatHappened: '', howResolved: '', createdAt: 4 },
+      { id: 'a', projectId: DEFAULT_PROJECT_ID, date: '2026-10-04', utName: 'UT 5001', actionType: 'Mecánico', title: 'A', whatHappened: '', howResolved: '', createdAt: 1 },
+      { id: 'b', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5001', actionType: 'Eléctrico', title: 'B', whatHappened: '', howResolved: '', createdAt: 2 },
+      { id: 'c', projectId: DEFAULT_PROJECT_ID, date: '2026-10-04', utName: 'UT 5101', actionType: 'Mantenimiento', title: 'C', whatHappened: '', howResolved: '', createdAt: 3 },
+      { id: 'd', projectId: DEFAULT_PROJECT_ID, date: '2026-10-05', utName: 'UT 5101', actionType: 'Programación', title: 'D', whatHappened: '', howResolved: '', createdAt: 4 },
     ];
     initDiary(container, repository);
     await waitForUi();
