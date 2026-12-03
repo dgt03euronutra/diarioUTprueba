@@ -511,5 +511,10 @@ export function initDiary(container: HTMLElement, repository: RecordsRepository 
     }
   });
 
-  void refresh();
+  void refresh().catch((error: unknown) => {
+    operationError = error instanceof Error
+      ? `No se pudieron cargar los datos locales: ${error.message}`
+      : 'No se pudieron cargar los datos locales. Recarga la página para volver a intentarlo.';
+    render();
+  });
 }

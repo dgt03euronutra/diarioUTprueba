@@ -225,22 +225,24 @@ export class IndexedDbRecordsRepository implements RecordsRepository {
             return;
           }
 
-          const existingUnits = transaction.objectStore(UT_STORE).getAll();
           const existingRecords = transaction.objectStore(RECORD_STORE).getAll();
-          let units: { name: string }[] | null = null;
+          const hasUnitStore = database.objectStoreNames.contains(UT_STORE);
+          const existingUnits = hasUnitStore ? transaction.objectStore(UT_STORE).getAll() : null;
+          let units: { name: string }[] | null = hasUnitStore
+            ? null
+            : [...UT_NAMES].map((name) => ({ name }));
           let records: UtRecord[] | null = null;
           const migrate = (): void => {
             if (!units || !records) return;
             const projects = database.createObjectStore(PROJECT_STORE, { keyPath: 'id' });
             projects.add({ id: DEFAULT_PROJECT_ID, name: DEFAULT_PROJECT_NAME, order: 0, isDefault: true } satisfies Project);
-            database.deleteObjectStore(UT_STORE);
+            if (hasUnitStore) database.deleteObjectStore(UT_STORE);
             const migratedUnits = database.createObjectStore(UT_STORE, { keyPath: ['projectId', 'name'] });
-            (units.length ? units.map((unit) => unit.name) : [...UT_NAMES])
-              .forEach((name) => migratedUnits.add({ projectId: DEFAULT_PROJECT_ID, name }));
+            units.forEach((unit) => migratedUnits.add({ projectId: DEFAULT_PROJECT_ID, name: unit.name }));
             const recordStore = transaction.objectStore(RECORD_STORE);
             records.forEach((record) => recordStore.put({ ...record, projectId: DEFAULT_PROJECT_ID }));
           };
-          existingUnits.onsuccess = () => {
+          if (existingUnits) existingUnits.onsuccess = () => {
             units = existingUnits.result as { name: string }[];
             migrate();
           };
